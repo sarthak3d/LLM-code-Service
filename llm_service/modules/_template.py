@@ -24,9 +24,9 @@ from .base import BaseModule, ModuleInput, ModuleOutput, get_module_registry
 logger = logging.getLogger(__name__)
 
 
-# =============================================================================
+
 # STEP 1: Define your input schema
-# =============================================================================
+
 class YourModuleInput(ModuleInput):
     """
     Input schema for your module.
@@ -62,9 +62,9 @@ class YourModuleInput(ModuleInput):
     )
 
 
-# =============================================================================
+
 # STEP 2: Define your output schema
-# =============================================================================
+
 class YourModuleOutput(ModuleOutput):
     """
     Output schema for your module.
@@ -88,9 +88,9 @@ class YourModuleOutput(ModuleOutput):
     )
 
 
-# =============================================================================
+
 # STEP 3: Implement the module
-# =============================================================================
+
 class YourModule(BaseModule):
     """
     Your module implementation.
@@ -219,12 +219,12 @@ REQUIRED JSON SCHEMA:
         return text
 
 
-# =============================================================================
+
 # STEP 4: Register the module (uncomment when ready to use)
-# =============================================================================
+
 # get_module_registry().register(YourModule)
 
-# =============================================================================
+
 # STEP 5: Add to __init__.py (add this line):
-# =============================================================================
+
 # from .your_module import YourModule

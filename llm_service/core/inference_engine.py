@@ -1,18 +1,18 @@
 """
-Inference Engine Module - Shared inference logic for all tasks.
+Inference Engine Module - Shared inference logic using vLLM.
 
-Provides a unified interface for text generation using the loaded model.
-Handles tokenization, generation, and output slicing following the official
-Hugging Face pattern.
+Provides a unified interface for text generation using the vLLM engine.
+Handles tokenization, generation with SamplingParams, and output processing
+following production best practices.
 """
 
 import logging
 import threading
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
-import torch
-from transformers import PreTrainedModel, PreTrainedTokenizer
+from vllm import LLM, SamplingParams
+from transformers import PreTrainedTokenizer
 
 from .config import Settings, get_settings
 from .model_loader import ModelLoader, get_model_loader
@@ -26,19 +26,41 @@ class GenerationConfig:
     Configuration for text generation.
     
     Encapsulates all generation parameters with sensible defaults.
+    These map to vLLM's SamplingParams.
     """
     max_new_tokens: int = 2048
-    temperature: float = 0.7
-    top_p: float = 0.9
-    top_k: int = 50
-    repetition_penalty: float = 1.1
-    do_sample: bool = True
+    temperature: float = 0.0
+    top_p: float = 1.0
+    top_k: int = -1
+    repetition_penalty: float = 1.0
+    do_sample: bool = False
     num_return_sequences: int = 1
-    pad_token_id: Optional[int] = None
-    eos_token_id: Optional[int] = None
+    stop_token_ids: Optional[List[int]] = None
+    
+    def to_sampling_params(self) -> SamplingParams:
+        """Convert to vLLM SamplingParams."""
+        # vLLM uses temperature=0 for greedy, otherwise sampling
+        if not self.do_sample:
+            temperature = 0.0
+            top_p = 1.0
+            top_k = -1  # Disable top_k for greedy
+        else:
+            temperature = self.temperature
+            top_p = self.top_p
+            top_k = self.top_k if self.top_k > 0 else -1
+        
+        return SamplingParams(
+            max_tokens=self.max_new_tokens,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=top_k,
+            repetition_penalty=self.repetition_penalty,
+            n=self.num_return_sequences,
+            stop_token_ids=self.stop_token_ids,
+        )
     
     def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary for model.generate()."""
+        """Convert to dictionary for logging/serialization."""
         return {
             "max_new_tokens": self.max_new_tokens,
             "temperature": self.temperature if self.do_sample else None,
@@ -47,8 +69,6 @@ class GenerationConfig:
             "repetition_penalty": self.repetition_penalty,
             "do_sample": self.do_sample,
             "num_return_sequences": self.num_return_sequences,
-            "pad_token_id": self.pad_token_id,
-            "eos_token_id": self.eos_token_id,
         }
 
 
@@ -82,16 +102,17 @@ class InferenceResult:
 
 class InferenceEngine:
     """
-    Shared inference engine for all tasks.
+    Shared inference engine for all tasks using vLLM.
     
-    Provides thread-safe text generation using the shared model instance.
-    Handles the complete generation pipeline:
+    Provides thread-safe text generation using the shared vLLM instance.
+    vLLM handles batching and concurrent requests internally through
+    continuous batching, so we don't need explicit locking.
+    
+    Pipeline:
     1. Build chat messages
     2. Apply chat template
-    3. Tokenize
-    4. Generate
-    5. Slice output to remove prompt
-    6. Return clean generated text
+    3. Generate with vLLM
+    4. Return clean generated text
     """
     
     _instance: Optional["InferenceEngine"] = None
@@ -127,49 +148,18 @@ class InferenceEngine:
             
             self.settings = settings or get_settings()
             self.model_loader = model_loader or get_model_loader()
-            self._inference_lock = threading.Lock()
             
             InferenceEngine._initialized = True
     
     @property
-    def model(self) -> PreTrainedModel:
-        """Get the loaded model."""
-        return self.model_loader.model
+    def llm(self) -> LLM:
+        """Get the vLLM engine."""
+        return self.model_loader.llm
     
     @property
     def tokenizer(self) -> PreTrainedTokenizer:
         """Get the loaded tokenizer."""
         return self.model_loader.tokenizer
-    
-    def get_device(self) -> torch.device:
-        """
-        Get the device for input tensors.
-        
-        For quantized models with device_map="auto", the model may be 
-        distributed across devices. This method reliably gets the 
-        correct device for input tensors.
-        
-        Returns:
-            torch.device: The device to use for inputs
-        """
-        # For distributed models, use the device of the input embeddings
-        if hasattr(self.model, 'get_input_embeddings'):
-            embed = self.model.get_input_embeddings()
-            if embed is not None:
-                return next(embed.parameters()).device
-        
-        # Fallback: Use model's device attribute if available
-        if hasattr(self.model, 'device'):
-            return self.model.device
-        
-        # Fallback: Use first parameter's device
-        try:
-            return next(self.model.parameters()).device
-        except StopIteration:
-            pass
-        
-        # Final fallback: Use model_loader's device
-        return self.model_loader.device
     
     def build_messages(
         self,
@@ -209,12 +199,11 @@ class InferenceEngine:
         Args:
             messages: List of message dictionaries
             add_generation_prompt: Whether to add the generation prompt
-            **kwargs: Additional arguments to pass to the template (e.g., enable_thinking)
+            **kwargs: Additional arguments to pass to the template
             
         Returns:
             Formatted prompt string
         """
-        # Use tokenizer.apply_chat_template as required
         formatted = self.tokenizer.apply_chat_template(
             messages,
             tokenize=False,
@@ -230,19 +219,20 @@ class InferenceEngine:
         chat_template_params: Optional[Dict[str, Any]] = None
     ) -> InferenceResult:
         """
-        Generate text from chat messages.
+        Generate text from chat messages using vLLM.
         
         This is the main entry point for text generation. It:
         1. Applies the chat template
-        2. Tokenizes the input
-        3. Generates new tokens
-        4. Slices output to remove the prompt
-        5. Returns clean generated text
+        2. Generates with vLLM's optimized inference
+        3. Returns clean generated text
+        
+        vLLM handles continuous batching internally, so this method
+        is safe to call concurrently from multiple threads.
         
         Args:
             messages: Chat messages in standard format
             config: Generation configuration
-            chat_template_params: Optional parameters for chat template (e.g. enable_thinking)
+            chat_template_params: Optional parameters for chat template
             
         Returns:
             InferenceResult with generated text and token counts
@@ -257,75 +247,34 @@ class InferenceEngine:
         # Apply chat template
         prompt = self.apply_chat_template(messages, **chat_template_params)
         
-        # Tokenize
-        inputs = self.tokenizer(
-            prompt,
-            return_tensors="pt",
-            padding=True,
-            truncation=True,
-            max_length=self.settings.max_input_length
-        )
-        
-        input_length = inputs["input_ids"].shape[1]
+        # Count input tokens for validation and reporting
+        input_ids = self.tokenizer.encode(prompt)
+        input_length = len(input_ids)
         
         # Validate input length
-        if input_length >= self.settings.max_input_length:
+        if input_length >= self.settings.max_model_len:
             raise ValueError(
                 f"Input length ({input_length}) exceeds maximum "
-                f"({self.settings.max_input_length})"
+                f"({self.settings.max_model_len})"
             )
-        
-        # Move to device
-        device = self.get_device()
-        inputs = {k: v.to(device) for k, v in inputs.items()}
-        
-        # Set token IDs in config
-        config.pad_token_id = self.tokenizer.pad_token_id
-        config.eos_token_id = self.tokenizer.eos_token_id
         
         logger.debug(f"Generating with input length: {input_length}")
         
-        # Create transformers GenerationConfig to avoid deprecation warnings
-        from transformers import GenerationConfig as HfGenerationConfig
+        # Set stop tokens if not provided
+        if config.stop_token_ids is None:
+            config.stop_token_ids = [self.tokenizer.eos_token_id]
         
-        # Convert local config to transformer's GenerationConfig
-        # Filter out None values to let HfGenerationConfig use its defaults or handle them
-        gen_kwargs = {
-            "max_new_tokens": config.max_new_tokens,
-            "repetition_penalty": config.repetition_penalty,
-            "do_sample": config.do_sample,
-            "num_return_sequences": config.num_return_sequences,
-            "pad_token_id": config.pad_token_id,
-            "eos_token_id": config.eos_token_id,
-        }
+        # Convert to vLLM SamplingParams
+        sampling_params = config.to_sampling_params()
         
-        if config.do_sample:
-            gen_kwargs["temperature"] = config.temperature
-            gen_kwargs["top_p"] = config.top_p
-            gen_kwargs["top_k"] = config.top_k
-            
-        hf_gen_config = HfGenerationConfig(**gen_kwargs)
+        # Generate with vLLM
+        # vLLM handles batching and GPU scheduling internally
+        outputs = self.llm.generate([prompt], sampling_params)
         
-        # Generate with inference mode for efficiency
-        # Use autocast to handle FP8 weights that need casting to bfloat16 during compute
-        with torch.inference_mode():
-            with self._inference_lock:  # Serialize GPU access
-                with torch.autocast(device_type="cuda", dtype=self.model.dtype):
-                    outputs = self.model.generate(
-                        **inputs,
-                        generation_config=hf_gen_config
-                    )
-        
-        # Slice generated tokens to remove the prompt (official HF pattern)
-        generated_ids = outputs[0][input_length:]
-        output_length = len(generated_ids)
-        
-        # Decode only the new tokens
-        generated_text = self.tokenizer.decode(
-            generated_ids,
-            skip_special_tokens=True,
-            clean_up_tokenization_spaces=True
-        )
+        # Extract result from first (and only) output
+        output = outputs[0]
+        generated_text = output.outputs[0].text
+        output_length = len(output.outputs[0].token_ids)
         
         logger.debug(f"Generated {output_length} new tokens")
         
@@ -335,6 +284,63 @@ class InferenceEngine:
             output_tokens=output_length,
             total_tokens=input_length + output_length
         )
+    
+    def generate_batch(
+        self,
+        messages_batch: List[List[Dict[str, str]]],
+        config: Optional[GenerationConfig] = None,
+        chat_template_params: Optional[Dict[str, Any]] = None
+    ) -> List[InferenceResult]:
+        """
+        Generate text for multiple message sets efficiently.
+        
+        vLLM's continuous batching makes batch generation much faster
+        than sequential single-request generation.
+        
+        Args:
+            messages_batch: List of message lists
+            config: Generation configuration (shared across batch)
+            chat_template_params: Optional parameters for chat template
+            
+        Returns:
+            List of InferenceResult objects
+        """
+        config = config or self._get_default_config()
+        chat_template_params = chat_template_params or {}
+        
+        # Apply chat template to all messages
+        prompts = [
+            self.apply_chat_template(messages, **chat_template_params)
+            for messages in messages_batch
+        ]
+        
+        # Count input tokens
+        input_lengths = [len(self.tokenizer.encode(p)) for p in prompts]
+        
+        # Set stop tokens if not provided
+        if config.stop_token_ids is None:
+            config.stop_token_ids = [self.tokenizer.eos_token_id]
+        
+        sampling_params = config.to_sampling_params()
+        
+        # Batch generate with vLLM
+        logger.debug(f"Batch generating for {len(prompts)} prompts")
+        outputs = self.llm.generate(prompts, sampling_params)
+        
+        # Extract results
+        results = []
+        for i, output in enumerate(outputs):
+            generated_text = output.outputs[0].text
+            output_length = len(output.outputs[0].token_ids)
+            
+            results.append(InferenceResult(
+                generated_text=generated_text.strip(),
+                input_tokens=input_lengths[i],
+                output_tokens=output_length,
+                total_tokens=input_lengths[i] + output_length
+            ))
+        
+        return results
     
     def generate_from_prompt(
         self,
@@ -370,9 +376,9 @@ class InferenceEngine:
             repetition_penalty=self.settings.default_repetition_penalty,
         )
     
-    # =========================================================================
-    # GLM-4 Function Calling Support
-    # =========================================================================
+    
+    # Function Calling Support
+    
     
     def generate_with_tools(
         self,
@@ -383,9 +389,9 @@ class InferenceEngine:
         chat_template_params: Optional[Dict[str, Any]] = None
     ) -> "ToolCallResult":
         """
-        Generate with function calling support for GLM-4.
+        Generate with function calling support.
         
-        GLM-4 can call multiple tools in sequence. This method:
+        Works with any model that supports tool calling. This method:
         1. Adds tool definitions to system prompt
         2. Generates response
         3. Parses any function calls
@@ -401,7 +407,7 @@ class InferenceEngine:
         Returns:
             ToolCallResult with parsed response and any function calls
         """
-        from .glm4_tools import (
+        from .function_calling import (
             ToolDefinition, 
             build_tools_system_prompt,
             parse_multiple_function_calls,
@@ -459,7 +465,7 @@ class InferenceEngine:
         """
         Add a function result (observation) to the conversation.
         
-        GLM-4 uses the "observation" role for function results.
+        Uses the "observation" role for function results.
         
         Args:
             messages: Current message list

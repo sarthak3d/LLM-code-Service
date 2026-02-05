@@ -77,7 +77,7 @@ def build_single_rule_messages(language: str, code: str, rule: Rule) -> List[Dic
     Returns:
         List of message dictionaries for chat template
     """
-    # GLM-4 optimized system prompt
+    # Optimized system prompt
     # Key: Concise role + structured guidelines + strict output format
     system_msg = """You are an expert code quality evaluator specializing in academic programming assignments.
 
@@ -121,7 +121,7 @@ Schema:
 - Output raw JSON only, no markdown formatting
 </critical_rules>"""
 
-    # GLM-4 optimized user prompt
+    # Optimized user prompt
     # Key: Clear task + structured content + explicit action
     user_msg = f"""<task>
 Evaluate this {language} code against the following rule.
@@ -226,21 +226,21 @@ def calculate_overall_status(results: List[Dict[str, Any]]) -> str:
     return f"{passed}/{total}"
 
 
-# =============================================================================
-# GLM-4 Function Calling Support
-# =============================================================================
+
+# Function Calling Support
+
 
 def get_evaluate_rule_tool():
     """
-    Get the GLM-4 tool definition for rule evaluation.
+    Get the tool definition for rule evaluation.
     
-    This leverages GLM-4's native function calling capabilities
+    This leverages native function calling capabilities
     for more reliable structured output.
     
     Returns:
         ToolDefinition for rule evaluation
     """
-    from llm_service.core.glm4_tools import ToolDefinition, ToolParameter
+    from llm_service.core.function_calling import ToolDefinition, ToolParameter
     
     return ToolDefinition(
         name="report_evaluation",
@@ -286,10 +286,10 @@ def build_single_rule_messages_with_tools(
     rule: Rule
 ) -> List[Dict[str, str]]:
     """
-    Build messages for GLM-4 function calling mode.
+    Build messages for function calling mode.
     
     Uses a streamlined prompt since output structure is enforced
-    by the function calling mechanism. Optimized for GLM-4-32B-0414.
+    by the function calling mechanism.
     
     Args:
         language: Programming language
@@ -299,7 +299,7 @@ def build_single_rule_messages_with_tools(
     Returns:
         List of message dictionaries
     """
-    # GLM-4 function calling optimized system prompt
+    # Function calling optimized system prompt
     # Simpler since structure is enforced by the tool schema
     system_msg = """You are an expert code quality evaluator.
 
@@ -321,7 +321,7 @@ Evaluate student code against a specific coding rule, then call the report_evalu
 - LOW: Edge case or borderline, <50% certain
 </confidence_guide>"""
 
-    # GLM-4 function calling optimized user prompt
+    # Function calling optimized user prompt
     user_msg = f"""<rule id="{rule.id}">
 {rule.name}: {rule.description}
 </rule>
@@ -340,10 +340,10 @@ Evaluate this code against rule "{rule.id}" and call report_evaluation with your
 
 def parse_function_call_result(function_call) -> Dict[str, Any]:
     """
-    Parse a function call result from GLM-4 into evaluation result format.
+    Parse a function call result into evaluation result format.
     
     Args:
-        function_call: FunctionCall object from GLM-4
+        function_call: FunctionCall object from the model
         
     Returns:
         Evaluation result dictionary

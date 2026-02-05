@@ -5,7 +5,7 @@ Core module - Contains model loading, inference engine, and shared utilities.
 from .model_loader import ModelLoader, get_model_loader
 from .inference_engine import InferenceEngine, get_inference_engine, ToolCallResult
 from .config import Settings, get_settings
-from .glm4_tools import (
+from .function_calling import (
     ToolDefinition,
     ToolParameter,
     FunctionCall,
@@ -28,7 +28,7 @@ __all__ = [
     # Config
     "Settings",
     "get_settings",
-    # GLM-4 Function Calling
+    # Function Calling
     "ToolDefinition",
     "ToolParameter",
     "FunctionCall",
@@ -39,4 +39,3 @@ __all__ = [
     "parse_multiple_function_calls",
     "is_function_call_response",
 ]
-

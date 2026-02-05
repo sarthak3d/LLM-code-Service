@@ -1,12 +1,12 @@
 """
-Configuration module for LLM Service.
+Configuration module for LLM Service with vLLM backend.
 
 Centralizes all configuration using Pydantic Settings for environment variable support
-and validation.
+and validation. Optimized for vLLM production deployment.
 """
 
 from functools import lru_cache
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic_settings import BaseSettings
 from pydantic import Field
@@ -34,22 +34,38 @@ class Settings(BaseSettings):
         description="Whether to trust remote code in the model"
     )
     
-    # Quantization Configuration
-    use_4bit: bool = Field(
-        default=False,
-        description="Enable 4-bit quantization (requires bitsandbytes)"
+    # vLLM Engine Configuration
+    tensor_parallel_size: int = Field(
+        default=1,
+        ge=1,
+        description="Number of GPUs for tensor parallelism (set to GPU count for multi-GPU)"
     )
-    bnb_4bit_compute_dtype: str = Field(
+    gpu_memory_utilization: float = Field(
+        default=0.90,
+        ge=0.1,
+        le=1.0,
+        description="Fraction of GPU memory to use (0.90 = 90%)"
+    )
+    max_model_len: int = Field(
+        default=32768,
+        ge=128,
+        description="Maximum sequence length (context window)"
+    )
+    vllm_dtype: str = Field(
         default="auto",
-        description="Compute dtype for 4-bit quantization (auto or float16)"
+        description="Data type for vLLM: 'auto', 'float16', 'bfloat16', 'float32'"
     )
-    bnb_4bit_quant_type: str = Field(
-        default="nf4",
-        description="Quantization type: 'nf4' or 'fp4'"
+    quantization: Optional[str] = Field(
+        default=None,
+        description="Quantization method: 'awq', 'gptq', 'squeezellm', 'fp8', or None"
     )
-    bnb_4bit_use_double_quant: bool = Field(
+    enforce_eager: bool = Field(
+        default=False,
+        description="Disable CUDA graphs (useful for debugging or compatibility)"
+    )
+    enable_prefix_caching: bool = Field(
         default=True,
-        description="Use double quantization for additional memory savings"
+        description="Enable prefix caching for faster repeated prompts (recommended)"
     )
     
     # Generation Defaults
@@ -60,41 +76,27 @@ class Settings(BaseSettings):
         description="Default maximum new tokens to generate"
     )
     default_temperature: float = Field(
-        default=0.7,
+        default=0.0,
         ge=0.0,
         le=2.0,
-        description="Default sampling temperature"
+        description="Default sampling temperature (0.0 for deterministic output)"
     )
     default_top_p: float = Field(
-        default=0.9,
+        default=1.0,
         ge=0.0,
         le=1.0,
         description="Default nucleus sampling probability"
     )
     default_top_k: int = Field(
-        default=50,
-        ge=1,
-        description="Default top-k sampling parameter"
+        default=-1,
+        ge=-1,
+        description="Default top-k sampling parameter (-1 to disable)"
     )
     default_repetition_penalty: float = Field(
-        default=1.1,
+        default=1.0,
         ge=1.0,
         le=2.0,
         description="Default repetition penalty"
-    )
-    
-    # Hardware Configuration
-    device_map: str = Field(
-        default="auto",
-        description="Device mapping strategy for model loading"
-    )
-    torch_dtype: str = Field(
-        default="auto",
-        description="PyTorch dtype for model weights"
-    )
-    low_cpu_mem_usage: bool = Field(
-        default=True,
-        description="Enable low CPU memory usage during loading"
     )
     
     # Caching Configuration
@@ -117,7 +119,7 @@ class Settings(BaseSettings):
     api_workers: int = Field(
         default=1,
         ge=1,
-        description="Number of API workers (keep at 1 for shared model)"
+        description="Number of API workers (keep at 1 for shared vLLM engine)"
     )
     
     # Logging
@@ -127,11 +129,6 @@ class Settings(BaseSettings):
     )
     
     # Request Limits
-    max_input_length: int = Field(
-        default=32768,
-        ge=1,
-        description="Maximum input length in tokens"
-    )
     request_timeout: float = Field(
         default=300.0,
         ge=1.0,

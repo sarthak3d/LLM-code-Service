@@ -6,9 +6,9 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
-# =============================================================================
+
 # Rule Schemas
-# =============================================================================
+
 
 class Rule(BaseModel):
     """A coding best practice rule."""
@@ -44,9 +44,9 @@ class RulesResponse(BaseModel):
     )
 
 
-# =============================================================================
+
 # Evaluation Schemas
-# =============================================================================
+
 
 class EvaluationRequest(BaseModel):
     """Request schema for code evaluation."""

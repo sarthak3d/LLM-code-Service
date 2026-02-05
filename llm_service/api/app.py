@@ -36,9 +36,9 @@ logger = logging.getLogger(__name__)
 _app: Optional[FastAPI] = None
 
 
-# =============================================================================
+
 # Response Models
-# =============================================================================
+
 
 class HealthResponse(BaseModel):
     """Health check response."""
@@ -59,9 +59,9 @@ class ModuleListResponse(BaseModel):
     modules: Dict[str, Any] = Field(..., description="Available modules with schemas")
 
 
-# =============================================================================
+
 # Lifespan Management
-# =============================================================================
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -121,9 +121,9 @@ async def lifespan(app: FastAPI):
         logger.info("Shutdown complete")
 
 
-# =============================================================================
+
 # Application Factory
-# =============================================================================
+
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     """
@@ -194,9 +194,9 @@ Evaluate code against coding best practice rules.
             }
         )
     
-    # =========================================================================
+    
     # Core API Endpoints (health, list modules)
-    # =========================================================================
+    
     
     @app.get(
         "/api/v1/health",
@@ -229,10 +229,10 @@ Evaluate code against coding best practice rules.
         modules = module_router.list_available_modules()
         return ModuleListResponse(modules=modules)
     
-    # =========================================================================
+    
     # Include Module-Specific Routers
     # Each module handles its own /evaluate or execution endpoints
-    # =========================================================================
+    
     
     app.include_router(best_practices_router, prefix="/api/v1/modules")
     app.include_router(evaluation_service_router, prefix="/api/v1/modules")

@@ -87,11 +87,11 @@ class EvaluationServiceModule(BaseModule):
         """Get generation config optimized for code fixing."""
         return GenerationConfig(
             max_new_tokens=4096,  # Larger for complete code output
-            temperature=0.2,      # Low for consistent fixes
-            top_p=0.9,
-            top_k=40,
-            repetition_penalty=1.05,
-            do_sample=True,
+            temperature=0.0,      # Deterministic
+            top_p=1.0,
+            top_k=-1,
+            repetition_penalty=1.0,
+            do_sample=False,
         )
     
     def fix_single_error(
@@ -106,8 +106,8 @@ class EvaluationServiceModule(BaseModule):
         """
         Use LLM to fix a single error in the code.
         
-        Uses GLM-4's function calling for more reliable structured output,
-        with fallback to JSON parsing for other models.
+        Uses function calling for more reliable structured output,
+        with fallback to JSON parsing.
         
         Args:
             code: Current code with error
@@ -115,7 +115,7 @@ class EvaluationServiceModule(BaseModule):
             language_name: Programming language name
             expected_code: Reference implementation (correct code)
             expected_output: Expected output for the program
-            use_function_calling: Whether to use GLM-4 function calling
+            use_function_calling: Whether to use function calling
             
         Returns:
             Fix information dictionary
@@ -124,7 +124,7 @@ class EvaluationServiceModule(BaseModule):
         
         config = self.get_generation_config()
         
-        # Try GLM-4 function calling first
+        # Try function calling first
         if use_function_calling:
             try:
                 from .helpers import (

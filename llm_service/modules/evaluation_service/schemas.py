@@ -6,9 +6,9 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
-# =============================================================================
+
 # Input Schemas
-# =============================================================================
+
 
 class EvaluationRequest(BaseModel):
     """Request schema for code evaluation and fixing."""
@@ -47,9 +47,9 @@ class EvaluationRequest(BaseModel):
     )
 
 
-# =============================================================================
+
 # Error and Fix Schemas
-# =============================================================================
+
 
 class ErrorInfo(BaseModel):
     """Information about a detected error."""
@@ -104,9 +104,9 @@ class FixInfo(BaseModel):
     )
 
 
-# =============================================================================
+
 # Output Schemas
-# =============================================================================
+
 
 class EvaluationResponse(BaseModel):
     """Response schema for code evaluation."""

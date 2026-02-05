@@ -1,17 +1,20 @@
 """
-Model Loader Module - Centralized model loading with singleton pattern.
+Model Loader Module - Centralized model loading with vLLM.
 
-This module ensures the large language model is loaded exactly once and shared
-across all tasks. Uses the official Hugging Face pattern with device_map="auto"
-and torch_dtype="auto". Supports 4-bit quantization for reduced VRAM usage.
+This module ensures the vLLM engine is initialized exactly once and shared
+across all tasks. Uses vLLM for production-quality inference with features like:
+- Continuous batching for high throughput
+- PagedAttention for efficient memory usage
+- Tensor parallelism for multi-GPU
+- Prefix caching for faster repeated prompts
 """
 
 import logging
 import threading
 from typing import Optional, Tuple
 
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedModel, PreTrainedTokenizer
+from vllm import LLM
+from transformers import AutoTokenizer, PreTrainedTokenizer
 
 from .config import Settings, get_settings
 
@@ -20,15 +23,15 @@ logger = logging.getLogger(__name__)
 
 class ModelLoader:
     """
-    Thread-safe singleton model loader for LLM.
+    Thread-safe singleton model loader for vLLM.
     
-    Ensures the model and tokenizer are loaded exactly once and provides
-    thread-safe access to both. Supports 4-bit quantization via bitsandbytes.
+    Ensures the vLLM engine and tokenizer are loaded exactly once and provides
+    thread-safe access to both. vLLM handles all quantization and memory 
+    management internally.
     
     Attributes:
-        model: The loaded causal language model
+        llm: The vLLM LLM engine instance
         tokenizer: The loaded tokenizer
-        device: The primary device where the model resides
     """
     
     _instance: Optional["ModelLoader"] = None
@@ -60,123 +63,41 @@ class ModelLoader:
                 return
                 
             self.settings = settings or get_settings()
-            self._model: Optional[PreTrainedModel] = None
+            self._llm: Optional[LLM] = None
             self._tokenizer: Optional[PreTrainedTokenizer] = None
-            self._device: Optional[torch.device] = None
             self._model_loaded: bool = False
             self._load_lock: threading.Lock = threading.Lock()
             
             ModelLoader._initialized = True
     
-    def _resolve_torch_dtype(self) -> torch.dtype:
+    def load_model(self) -> Tuple[LLM, PreTrainedTokenizer]:
         """
-        Resolve the torch dtype from settings.
-        
-        Returns:
-            torch.dtype: Resolved dtype
-        """
-        dtype_str = self.settings.torch_dtype.lower()
-        
-        if dtype_str == "auto":
-            return "auto"
-        
-        dtype_map = {
-            "float16": torch.float16,
-            "fp16": torch.float16,
-            "bfloat16": torch.bfloat16,
-            "bf16": torch.bfloat16,
-            "float32": torch.float32,
-            "fp32": torch.float32,
-        }
-        
-        if dtype_str in dtype_map:
-            return dtype_map[dtype_str]
-        
-        logger.warning(f"Unknown dtype '{dtype_str}', using auto")
-        return "auto"
-    
-    def _get_compute_dtype(self) -> torch.dtype:
-        """
-        Get the compute dtype for 4-bit quantization.
-        
-        Returns:
-            torch.dtype: Compute dtype
-        """
-        dtype_str = self.settings.bnb_4bit_compute_dtype.lower()
-        
-        dtype_map = {
-            "float16": torch.float16,
-            "fp16": torch.float16,
-            "bfloat16": torch.bfloat16,
-            "bf16": torch.bfloat16,
-            "float32": torch.float32,
-            "fp32": torch.float32,
-        }
-        
-        return dtype_map.get(dtype_str, torch.auto)
-    
-    def _get_quantization_config(self):
-        """
-        Get the BitsAndBytes quantization config if enabled.
-        
-        Returns:
-            BitsAndBytesConfig or None
-        """
-        if not self.settings.use_4bit:
-            return None
-        
-        try:
-            from transformers import BitsAndBytesConfig
-            
-            logger.info("4-bit quantization enabled")
-            logger.info(f"  Compute dtype: {self.settings.bnb_4bit_compute_dtype}")
-            logger.info(f"  Quant type: {self.settings.bnb_4bit_quant_type}")
-            logger.info(f"  Double quant: {self.settings.bnb_4bit_use_double_quant}")
-            logger.info("  CPU offload: enabled for modules that don't fit in GPU")
-            
-            return BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_compute_dtype=self._get_compute_dtype(),
-                bnb_4bit_quant_type=self.settings.bnb_4bit_quant_type,
-                bnb_4bit_use_double_quant=self.settings.bnb_4bit_use_double_quant,
-                llm_int8_enable_fp32_cpu_offload=True,
-            )
-            
-        except ImportError:
-            logger.warning(
-                "bitsandbytes not installed. Install with: pip install bitsandbytes\n"
-                "Falling back to full precision loading."
-            )
-            return None
-    
-    def load_model(self) -> Tuple[PreTrainedModel, PreTrainedTokenizer]:
-        """
-        Load the model and tokenizer.
+        Load the vLLM engine and tokenizer.
         
         Thread-safe method that ensures the model is loaded exactly once.
-        Subsequent calls return the cached model and tokenizer.
+        Subsequent calls return the cached engine and tokenizer.
         
         Returns:
-            Tuple[PreTrainedModel, PreTrainedTokenizer]: Model and tokenizer
+            Tuple[LLM, PreTrainedTokenizer]: vLLM engine and tokenizer
             
         Raises:
             RuntimeError: If model loading fails
         """
         if self._model_loaded:
-            return self._model, self._tokenizer
+            return self._llm, self._tokenizer
         
         with self._load_lock:
             # Double-checked locking
             if self._model_loaded:
-                return self._model, self._tokenizer
+                return self._llm, self._tokenizer
             
-            logger.info(f"Loading model: {self.settings.model_id}")
-            logger.info(f"Device map: {self.settings.device_map}")
-            logger.info(f"Torch dtype: {self.settings.torch_dtype}")
-            logger.info(f"4-bit quantization: {self.settings.use_4bit}")
+            logger.info(f"Loading model with vLLM: {self.settings.model_id}")
+            logger.info(f"Tensor parallel size: {self.settings.tensor_parallel_size}")
+            logger.info(f"GPU memory utilization: {self.settings.gpu_memory_utilization}")
+            logger.info(f"Max model length: {self.settings.max_model_len}")
             
             try:
-                # Load tokenizer first (faster, validates model exists)
+                # Load tokenizer first (for chat template support)
                 logger.info("Loading tokenizer...")
                 self._tokenizer = AutoTokenizer.from_pretrained(
                     self.settings.model_id,
@@ -190,99 +111,64 @@ class ModelLoader:
                     self._tokenizer.pad_token = self._tokenizer.eos_token
                     logger.info("Set pad_token to eos_token")
                 
-                # Get quantization config if enabled
-                quantization_config = self._get_quantization_config()
-                
-                # Load model with official HF pattern
-                logger.info("Loading model weights...")
-                torch_dtype = self._resolve_torch_dtype()
-                
-                # Calculate available GPU memory and set max_memory for CPU offload
-                max_memory = None
-                device_map = self.settings.device_map
-                
-                if torch.cuda.is_available():
-                    # Clear GPU cache first to reclaim any fragmented memory
-                    torch.cuda.empty_cache()
-                    import gc
-                    gc.collect()
-                    
-                    # Allow CPU offload for modules that don't fit in GPU
-                    # Set max_memory based on AVAILABLE memory, not total
-                    num_gpus = torch.cuda.device_count()
-                    max_memory = {}
-                    for i in range(num_gpus):
-                        # Get available (free) memory instead of total
-                        free_mem, total_mem = torch.cuda.mem_get_info(i)
-                        # Use 70% of available memory to leave headroom for activation memory
-                        # If quantization is disabled, we might need even more headroom for activations in high precision
-                        max_memory[i] = int(free_mem * 0.7)
-                        logger.info(f"GPU {i}: {free_mem / (1024**3):.2f}GB free, allocating {max_memory[i] / (1024**3):.2f}GB max")
-                    max_memory["cpu"] = "100GB"  # Allow up to 100GB CPU offload
-                    logger.info(f"Max memory config: {max_memory}")
-                
-                # Build model loading kwargs
-                model_kwargs = {
+                # Build vLLM engine kwargs
+                engine_kwargs = {
+                    "model": self.settings.model_id,
                     "revision": self.settings.model_revision,
-                    "device_map": device_map,
                     "trust_remote_code": self.settings.trust_remote_code,
-                    "low_cpu_mem_usage": self.settings.low_cpu_mem_usage,
-                    "cache_dir": self.settings.cache_dir,
+                    "tensor_parallel_size": self.settings.tensor_parallel_size,
+                    "gpu_memory_utilization": self.settings.gpu_memory_utilization,
+                    "max_model_len": self.settings.max_model_len,
+                    "dtype": self.settings.vllm_dtype,
+                    "download_dir": self.settings.cache_dir,
+                    "enforce_eager": self.settings.enforce_eager,
                 }
                 
-                if max_memory is not None:
-                    model_kwargs["max_memory"] = max_memory
+                # Add quantization if specified
+                if self.settings.quantization:
+                    engine_kwargs["quantization"] = self.settings.quantization
+                    logger.info(f"Quantization: {self.settings.quantization}")
                 
-                # Add either quantization config or torch_dtype (not both)
-                if quantization_config is not None:
-                    model_kwargs["quantization_config"] = quantization_config
-                else:
-                    model_kwargs["torch_dtype"] = torch_dtype
+                # Add prefix caching for repeated prompts (system prompts)
+                if self.settings.enable_prefix_caching:
+                    engine_kwargs["enable_prefix_caching"] = True
+                    logger.info("Prefix caching: enabled")
                 
-                self._model = AutoModelForCausalLM.from_pretrained(
-                    self.settings.model_id,
-                    **model_kwargs
-                )
+                # Load vLLM engine
+                logger.info("Loading vLLM engine (this may take a few minutes)...")
+                self._llm = LLM(**engine_kwargs)
                 
-                # Set to evaluation mode
-                self._model.eval()
-                
-                # Determine primary device
-                if hasattr(self._model, "hf_device_map"):
-                    # Model is distributed across devices
-                    devices = set(self._model.hf_device_map.values())
-                    logger.info(f"Model distributed across devices: {devices}")
-                    self._device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-                else:
-                    self._device = next(self._model.parameters()).device
-                
-                logger.info(f"Model loaded successfully. Primary device: {self._device}")
+                logger.info(f"vLLM engine loaded successfully")
                 logger.info(f"Model memory footprint: {self._get_memory_footprint()}")
                 
                 self._model_loaded = True
-                return self._model, self._tokenizer
+                return self._llm, self._tokenizer
                 
             except Exception as e:
                 logger.error(f"Failed to load model: {e}")
                 raise RuntimeError(f"Model loading failed: {e}") from e
     
     def _get_memory_footprint(self) -> str:
-        """Get human-readable memory footprint of the model."""
-        if not torch.cuda.is_available():
-            return "N/A (CPU mode)"
-        
-        total_memory = 0
-        for i in range(torch.cuda.device_count()):
-            total_memory += torch.cuda.memory_allocated(i)
-        
-        return f"{total_memory / (1024**3):.2f} GB"
+        """Get human-readable GPU memory usage."""
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                return "N/A (CPU mode)"
+            
+            total_memory = 0
+            for i in range(torch.cuda.device_count()):
+                total_memory += torch.cuda.memory_allocated(i)
+            
+            return f"{total_memory / (1024**3):.2f} GB"
+        except Exception:
+            return "N/A"
     
     @property
-    def model(self) -> PreTrainedModel:
-        """Get the loaded model, loading if necessary."""
+    def llm(self) -> LLM:
+        """Get the vLLM engine, loading if necessary."""
         if not self._model_loaded:
             self.load_model()
-        return self._model
+        return self._llm
     
     @property
     def tokenizer(self) -> PreTrainedTokenizer:
@@ -290,13 +176,6 @@ class ModelLoader:
         if not self._model_loaded:
             self.load_model()
         return self._tokenizer
-    
-    @property
-    def device(self) -> torch.device:
-        """Get the primary device."""
-        if not self._model_loaded:
-            self.load_model()
-        return self._device
     
     @property
     def is_loaded(self) -> bool:
@@ -310,9 +189,9 @@ class ModelLoader:
         Primarily used for testing or graceful shutdown.
         """
         with self._load_lock:
-            if self._model is not None:
-                del self._model
-                self._model = None
+            if self._llm is not None:
+                del self._llm
+                self._llm = None
             
             if self._tokenizer is not None:
                 del self._tokenizer
@@ -321,8 +200,12 @@ class ModelLoader:
             self._model_loaded = False
             
             # Clear CUDA cache
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
             
             logger.info("Model unloaded and memory cleared")
 

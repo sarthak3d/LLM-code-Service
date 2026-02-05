@@ -120,11 +120,11 @@ class BestPracticesModule(BaseModule):
         """Get generation config optimized for single-rule JSON output."""
         return GenerationConfig(
             max_new_tokens=512,  # Smaller since only one rule
-            temperature=0.2,     # Low for consistent structured output
-            top_p=0.9,
-            top_k=40,
-            repetition_penalty=1.05,
-            do_sample=True,
+            temperature=0.0,     # Deterministic
+            top_p=1.0,
+            top_k=-1,
+            repetition_penalty=1.0,
+            do_sample=False,
         )
     
     def evaluate_single_rule(
@@ -137,14 +137,14 @@ class BestPracticesModule(BaseModule):
         """
         Evaluate code against a SINGLE rule.
         
-        Uses GLM-4's function calling for more reliable structured output,
-        with fallback to JSON parsing for other models.
+        Uses function calling for more reliable structured output,
+        with fallback to JSON parsing.
         
         Args:
             language: Programming language
             code: Code to evaluate
             rule: Single rule to evaluate
-            use_function_calling: Whether to use GLM-4 function calling
+            use_function_calling: Whether to use function calling
             
         Returns:
             Rule evaluation result dictionary
@@ -153,7 +153,7 @@ class BestPracticesModule(BaseModule):
         
         config = self.get_generation_config()
         
-        # Try GLM-4 function calling first
+        # Try function calling first
         if use_function_calling:
             try:
                 from .helpers import (

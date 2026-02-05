@@ -1,5 +1,5 @@
 """
-LLM Service Entry Point - Main module for running the service.
+LLM Service Entry Point - Main module for running the service (vLLM Backend).
 
 Usage:
     python -m llm_service.main
@@ -9,11 +9,7 @@ Or with uvicorn:
 """
 
 import logging
-import os
 import sys
-
-# Set PyTorch memory allocation config to avoid fragmentation
-os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
 
 import uvicorn
 

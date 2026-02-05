@@ -241,7 +241,7 @@ def build_fix_prompt(
     Returns:
         Tuple of (system_message, user_message)
     """
-    # GLM-4 optimized system prompt
+    # Optimized system prompt
     # Key: Expert identity + debugging methodology + minimal change philosophy
     system_msg = """You are an expert code debugger specializing in fixing errors in academic programming assignments.
 
@@ -329,7 +329,7 @@ Note: Use this to verify your fix produces the correct result."""
 </reference_solution>
 Note: Use this to understand the intended logic. Do not copy verbatim."""
 
-    # GLM-4 optimized user prompt
+    # Optimized user prompt
     # Key: Clear error context + structured code + explicit action
     user_msg = f"""<task>
 Fix the error in this {language_name} code.
@@ -388,21 +388,21 @@ def validate_fix_output(parsed: Dict[str, Any]) -> None:
         parsed["severity"] = 5  # Default to medium severity
 
 
-# =============================================================================
-# GLM-4 Function Calling Support
-# =============================================================================
+
+# Function Calling Support
+
 
 def get_fix_code_tool():
     """
-    Get the GLM-4 tool definition for code fixing.
+    Get the tool definition for code fixing.
     
-    This leverages GLM-4's native function calling capabilities
+    This leverages native function calling capabilities
     for more reliable structured output.
     
     Returns:
         ToolDefinition for code fixing
     """
-    from llm_service.core.glm4_tools import ToolDefinition, ToolParameter
+    from llm_service.core.function_calling import ToolDefinition, ToolParameter
     
     return ToolDefinition(
         name="submit_fix",
@@ -450,10 +450,10 @@ def build_fix_messages_with_tools(
     expected_output: Optional[str] = None
 ) -> List[Dict[str, str]]:
     """
-    Build messages for GLM-4 function calling mode.
+    Build messages for function calling mode.
     
     Uses a streamlined prompt since output structure is enforced
-    by the function calling mechanism. Optimized for GLM-4-32B-0414.
+    by the function calling mechanism.
     
     Args:
         code: The code with error
@@ -465,7 +465,7 @@ def build_fix_messages_with_tools(
     Returns:
         List of message dictionaries
     """
-    # GLM-4 function calling optimized system prompt
+    # Function calling optimized system prompt
     # Simpler since structure is enforced by the tool schema
     system_msg = """You are an expert code debugger.
 
@@ -511,7 +511,7 @@ Fix ONE specific error in student code, then call the submit_fix function with y
 {expected_code}
 </reference>"""
 
-    # GLM-4 function calling optimized user prompt
+    # Function calling optimized user prompt
     user_msg = f"""<error type="{error.error_type}">
 {error.message}{line_info}
 </error>
@@ -531,10 +531,10 @@ Fix the error and call submit_fix with your solution."""
 
 def parse_fix_function_call(function_call) -> Dict[str, Any]:
     """
-    Parse a function call result from GLM-4 into fix result format.
+    Parse a function call result into fix result format.
     
     Args:
-        function_call: FunctionCall object from GLM-4
+        function_call: FunctionCall object from the model
         
     Returns:
         Fix result dictionary

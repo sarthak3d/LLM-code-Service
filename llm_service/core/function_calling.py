@@ -1,14 +1,13 @@
 """
-GLM-4 Function Calling Utilities
+Function Calling Utilities
 
-This module provides utilities for working with GLM-4's native function calling capabilities.
+This module provides utilities for working with LLM function calling capabilities.
+Works with any model that supports tool/function calling (e.g., GLM-4, Qwen, Llama, etc.).
 
-GLM-4 supports a unique function calling format:
+Standard function calling format:
 - Tool definitions are embedded in the system prompt
 - Function calls use: {"role": "assistant", "metadata": function_name, "content": args_json}
 - Tool results use: {"role": "observation", "content": result}
-
-Reference: https://huggingface.co/zai-org/GLM-4-32B-0414
 """
 
 import json
@@ -32,7 +31,7 @@ class ToolParameter:
 
 @dataclass 
 class ToolDefinition:
-    """Definition of a tool/function that can be called by GLM-4."""
+    """Definition of a tool/function that can be called by the model."""
     name: str
     description: str
     parameters: List[ToolParameter] = field(default_factory=list)
@@ -71,7 +70,7 @@ class FunctionCall:
     arguments: Dict[str, Any]
     
     def to_message(self) -> Dict[str, Any]:
-        """Convert to GLM-4 message format."""
+        """Convert to chat message format."""
         return {
             "role": "assistant",
             "metadata": self.name,
@@ -85,7 +84,7 @@ class FunctionResult:
     content: Any
     
     def to_message(self) -> Dict[str, Any]:
-        """Convert to GLM-4 observation message format."""
+        """Convert to observation message format."""
         if isinstance(self.content, str):
             content_str = self.content
         else:
@@ -99,7 +98,7 @@ class FunctionResult:
 
 def build_tools_system_prompt(tools: List[ToolDefinition], base_prompt: str = "") -> str:
     """
-    Build a system prompt with embedded tool definitions for GLM-4.
+    Build a system prompt with embedded tool definitions.
     
     Args:
         tools: List of tool definitions
@@ -127,9 +126,9 @@ def build_tools_system_prompt(tools: List[ToolDefinition], base_prompt: str = ""
 
 def parse_function_call(response_text: str) -> Optional[FunctionCall]:
     """
-    Parse a function call from GLM-4's response.
+    Parse a function call from the model's response.
     
-    GLM-4 outputs function calls in format:
+    Models typically output function calls in format:
     function_name
     {"arg1": "value1", "arg2": "value2"}
     
@@ -169,7 +168,7 @@ def parse_multiple_function_calls(response_text: str) -> List[FunctionCall]:
     """
     Parse multiple function calls from a response.
     
-    GLM-4 can call multiple functions in a single response.
+    Some models can call multiple functions in a single response.
     
     Args:
         response_text: Raw response text
@@ -215,7 +214,7 @@ def is_function_call_response(response_text: str) -> bool:
 
 class FunctionRegistry:
     """
-    Registry for callable functions that can be invoked by GLM-4.
+    Registry for callable functions that can be invoked by the model.
     
     Allows registering Python functions that the model can call,
     and handles the execution of those functions.
