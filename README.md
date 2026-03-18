@@ -129,8 +129,8 @@ This one-error-at-a-time approach produces more accurate fixes and generates a d
 
 ```bash
 # Clone the repository
-git clone <your-repo-url>
-cd <repo-directory>
+git clone https://github.com/sarthak3d/LLM-code-Service.git
+cd LLM-code-Service
 
 # Install the service and its dependencies
 pip install -e .
