@@ -190,8 +190,8 @@ A `Dockerfile` is included for containerized deployment. It is based on the offi
 
 1. **Clone and Configure**:
    ```bash
-   git clone <your-repo-url>
-   cd <repo-directory>
+   git clone https://github.com/sarthak3d/LLM-code-Service.git
+   cd LLM-code-Service
    cp .env.example .env
    ```
 
