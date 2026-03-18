@@ -1,5 +1,5 @@
 """
-Inference Engine Module - Shared inference logic using vLLM.
+Inference Engine Module - Shared inference logic using Async vLLM.
 
 Provides a unified interface for text generation using the vLLM engine.
 Handles tokenization, generation with SamplingParams, and output processing
@@ -8,11 +8,16 @@ following production best practices.
 
 import logging
 import threading
+import uuid
+import asyncio
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from vllm import LLM, SamplingParams
+from vllm import SamplingParams
 from transformers import PreTrainedTokenizer
+
+# vLLM async engine
+from vllm.engine.async_llm_engine import AsyncLLMEngine
 
 from .config import Settings, get_settings
 from .model_loader import ModelLoader, get_model_loader
@@ -102,16 +107,16 @@ class InferenceResult:
 
 class InferenceEngine:
     """
-    Shared inference engine for all tasks using vLLM.
+    Shared inference engine for all tasks using Async vLLM.
     
     Provides thread-safe text generation using the shared vLLM instance.
     vLLM handles batching and concurrent requests internally through
-    continuous batching, so we don't need explicit locking.
+    continuous batching, so handling async requests efficiently is key.
     
     Pipeline:
     1. Build chat messages
     2. Apply chat template
-    3. Generate with vLLM
+    3. Generate with Async vLLM
     4. Return clean generated text
     """
     
@@ -152,7 +157,7 @@ class InferenceEngine:
             InferenceEngine._initialized = True
     
     @property
-    def llm(self) -> LLM:
+    def llm(self) -> AsyncLLMEngine:
         """Get the vLLM engine."""
         return self.model_loader.llm
     
@@ -212,27 +217,26 @@ class InferenceEngine:
         )
         return formatted
     
-    def generate(
+    async def generate(
         self,
         messages: List[Dict[str, str]],
         config: Optional[GenerationConfig] = None,
-        chat_template_params: Optional[Dict[str, Any]] = None
+        chat_template_params: Optional[Dict[str, Any]] = None,
+        request_id: Optional[str] = None
     ) -> InferenceResult:
         """
-        Generate text from chat messages using vLLM.
+        Generate text from chat messages using Async vLLM.
         
         This is the main entry point for text generation. It:
         1. Applies the chat template
-        2. Generates with vLLM's optimized inference
+        2. Generates with vLLM's optimized inference asynchronously
         3. Returns clean generated text
-        
-        vLLM handles continuous batching internally, so this method
-        is safe to call concurrently from multiple threads.
         
         Args:
             messages: Chat messages in standard format
             config: Generation configuration
             chat_template_params: Optional parameters for chat template
+            request_id: Optional custom request ID
             
         Returns:
             InferenceResult with generated text and token counts
@@ -267,15 +271,28 @@ class InferenceEngine:
         # Convert to vLLM SamplingParams
         sampling_params = config.to_sampling_params()
         
-        # Generate with vLLM
-        # vLLM handles batching and GPU scheduling internally
-        outputs = self.llm.generate([prompt], sampling_params)
+        # Generate with Async vLLM
+        request_id = request_id or str(uuid.uuid4())
+        results_generator = self.llm.generate(prompt, sampling_params, request_id)
+        
+        final_output = None
+        current_text = ""
+        
+        try:
+            async for request_output in results_generator:
+                final_output = request_output
+        except Exception as e:
+            logger.error(f"Generation failed: {e}")
+            raise RuntimeError(f"Generation failed: {e}") from e
         
         # Extract result from first (and only) output
-        output = outputs[0]
-        generated_text = output.outputs[0].text
-        output_length = len(output.outputs[0].token_ids)
-        
+        if final_output:
+            generated_text = final_output.outputs[0].text
+            output_length = len(final_output.outputs[0].token_ids)
+        else:
+            generated_text = ""
+            output_length = 0
+            
         logger.debug(f"Generated {output_length} new tokens")
         
         return InferenceResult(
@@ -285,7 +302,7 @@ class InferenceEngine:
             total_tokens=input_length + output_length
         )
     
-    def generate_batch(
+    async def generate_batch(
         self,
         messages_batch: List[List[Dict[str, str]]],
         config: Optional[GenerationConfig] = None,
@@ -294,8 +311,8 @@ class InferenceEngine:
         """
         Generate text for multiple message sets efficiently.
         
-        vLLM's continuous batching makes batch generation much faster
-        than sequential single-request generation.
+        Uses asyncio.gather to run multiple async generations concurrently.
+        vLLM's internal continuous batching will optimize the execution.
         
         Args:
             messages_batch: List of message lists
@@ -305,44 +322,17 @@ class InferenceEngine:
         Returns:
             List of InferenceResult objects
         """
-        config = config or self._get_default_config()
-        chat_template_params = chat_template_params or {}
         
-        # Apply chat template to all messages
-        prompts = [
-            self.apply_chat_template(messages, **chat_template_params)
+        logger.debug(f"Batch generating for {len(messages_batch)} prompts")
+        
+        tasks = [
+            self.generate(messages, config, chat_template_params)
             for messages in messages_batch
         ]
         
-        # Count input tokens
-        input_lengths = [len(self.tokenizer.encode(p)) for p in prompts]
-        
-        # Set stop tokens if not provided
-        if config.stop_token_ids is None:
-            config.stop_token_ids = [self.tokenizer.eos_token_id]
-        
-        sampling_params = config.to_sampling_params()
-        
-        # Batch generate with vLLM
-        logger.debug(f"Batch generating for {len(prompts)} prompts")
-        outputs = self.llm.generate(prompts, sampling_params)
-        
-        # Extract results
-        results = []
-        for i, output in enumerate(outputs):
-            generated_text = output.outputs[0].text
-            output_length = len(output.outputs[0].token_ids)
-            
-            results.append(InferenceResult(
-                generated_text=generated_text.strip(),
-                input_tokens=input_lengths[i],
-                output_tokens=output_length,
-                total_tokens=input_lengths[i] + output_length
-            ))
-        
-        return results
+        return await asyncio.gather(*tasks)
     
-    def generate_from_prompt(
+    async def generate_from_prompt(
         self,
         system_message: str,
         user_message: str,
@@ -364,7 +354,7 @@ class InferenceEngine:
             InferenceResult with generated text
         """
         messages = self.build_messages(system_message, user_message, history)
-        return self.generate(messages, config, chat_template_params)
+        return await self.generate(messages, config, chat_template_params)
     
     def _get_default_config(self) -> GenerationConfig:
         """Get default generation config from settings."""
@@ -380,7 +370,7 @@ class InferenceEngine:
     # Function Calling Support
     
     
-    def generate_with_tools(
+    async def generate_with_tools(
         self,
         messages: List[Dict[str, str]],
         tools: List["ToolDefinition"],
@@ -432,7 +422,7 @@ class InferenceEngine:
                 enhanced_messages.append(msg)
         
         # Generate response
-        result = self.generate(enhanced_messages, config, chat_template_params)
+        result = await self.generate(enhanced_messages, config, chat_template_params)
         
         # Parse any function calls from the response
         function_calls = parse_multiple_function_calls(result.generated_text)

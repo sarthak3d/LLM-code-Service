@@ -7,6 +7,7 @@ Uses one-error-at-a-time approach for better accuracy.
 
 import json
 import logging
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from llm_service.core.inference_engine import GenerationConfig, InferenceEngine
@@ -94,7 +95,7 @@ class EvaluationServiceModule(BaseModule):
             do_sample=False,
         )
     
-    def fix_single_error(
+    async def fix_single_error(
         self,
         code: str,
         error: ErrorInfo,
@@ -142,7 +143,7 @@ class EvaluationServiceModule(BaseModule):
                 tool = get_fix_code_tool()
                 
                 # Generate with tools
-                result = self.inference_engine.generate_with_tools(
+                result = await self.inference_engine.generate_with_tools(
                     messages,
                     tools=[tool],
                     config=config
@@ -174,7 +175,7 @@ class EvaluationServiceModule(BaseModule):
             {"role": "user", "content": user_msg},
         ]
         
-        result = self.inference_engine.generate(messages, config)
+        result = await self.inference_engine.generate(messages, config)
         
         try:
             json_str = extract_json(result.generated_text)
@@ -185,7 +186,7 @@ class EvaluationServiceModule(BaseModule):
             logger.error(f"Failed to parse fix output: {e}")
             raise ValueError(f"Failed to parse LLM fix output: {e}")
     
-    def evaluate_and_fix(
+    async def evaluate_and_fix(
         self,
         code: str,
         language_id: int,
@@ -225,8 +226,10 @@ class EvaluationServiceModule(BaseModule):
             iteration += 1
             logger.info(f"[Iteration {iteration}/{max_iterations}] Submitting to compiler...")
             
-            # Submit to compiler
-            result = self.compiler.submit_code(
+            # Submit to compiler (run in threadpool to avoid blocking loop)
+            # Assuming compiler.submit_code is synchronous requests-based
+            # Submit to compiler (async)
+            result = await self.compiler.submit_code(
                 source_code=current_code,
                 language_id=language_id,
                 stdin=stdin,
@@ -285,7 +288,7 @@ class EvaluationServiceModule(BaseModule):
             
             # Use LLM to fix the error (pass expected_code and expected_output for context)
             try:
-                fix_result = self.fix_single_error(
+                fix_result = await self.fix_single_error(
                     current_code, error, language_name,
                     expected_code=expected_code,
                     expected_output=expected_output
@@ -322,7 +325,8 @@ class EvaluationServiceModule(BaseModule):
         logger.warning(f"Max iterations ({max_iterations}) reached")
         
         # Do one final check
-        result = self.compiler.submit_code(
+        # Do one final check
+        result = await self.compiler.submit_code(
             source_code=current_code,
             language_id=language_id,
             stdin=stdin,
@@ -354,11 +358,11 @@ class EvaluationServiceModule(BaseModule):
             fixes=parsed.get("fixes", [])
         )
     
-    def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Execute via base module interface."""
         validated = self.validate_input(payload)
         
-        result = self.evaluate_and_fix(
+        result = await self.evaluate_and_fix(
             code=validated.code,
             language_id=validated.language_id,
             language_name=validated.language_name,

@@ -11,6 +11,7 @@ Uses ONE-RULE-PER-GENERATION architecture:
 
 import json
 import logging
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from llm_service.core.inference_engine import GenerationConfig, InferenceEngine
@@ -127,7 +128,7 @@ class BestPracticesModule(BaseModule):
             do_sample=False,
         )
     
-    def evaluate_single_rule(
+    async def evaluate_single_rule(
         self,
         language: str,
         code: str,
@@ -167,7 +168,7 @@ class BestPracticesModule(BaseModule):
                 tool = get_evaluate_rule_tool()
                 
                 # Generate with tools
-                result = self.inference_engine.generate_with_tools(
+                result = await self.inference_engine.generate_with_tools(
                     messages, 
                     tools=[tool],
                     config=config,
@@ -192,7 +193,7 @@ class BestPracticesModule(BaseModule):
         
         # Fallback: Traditional JSON parsing
         messages = build_single_rule_messages(language, code, rule)
-        result = self.inference_engine.generate(
+        result = await self.inference_engine.generate(
             messages, 
             config,
             chat_template_params={"enable_thinking": False}
@@ -218,7 +219,7 @@ class BestPracticesModule(BaseModule):
                 "suggestion": "Manual review required"
             }
     
-    def evaluate(
+    async def evaluate(
         self,
         language: str,
         code: str,
@@ -228,7 +229,9 @@ class BestPracticesModule(BaseModule):
         """
         Evaluate code against best practice rules using ONE-RULE-PER-GENERATION.
         
-        Each rule is evaluated in a separate LLM call, then results are merged.
+        Each rule is evaluated in a separate LLM call.
+        All calls are executed in parallel using `asyncio.gather` for maximum throughput
+        with vLLM's continuous batching.
         
         Args:
             language: Programming language
@@ -245,14 +248,16 @@ class BestPracticesModule(BaseModule):
         if not rules:
             raise ValueError("No rules specified for evaluation")
         
-        logger.info(f"Evaluating code against {len(rules)} rules (one at a time)")
+        logger.info(f"Evaluating code against {len(rules)} rules (parallel)")
         
-        # Evaluate each rule independently
-        rule_results = []
-        for i, rule in enumerate(rules):
-            logger.info(f"[{i+1}/{len(rules)}] Evaluating rule: {rule.id}")
-            result = self.evaluate_single_rule(language, code, rule)
-            rule_results.append(result)
+        # Create async tasks for each rule
+        tasks = [
+            self.evaluate_single_rule(language, code, rule)
+            for rule in rules
+        ]
+        
+        # Execute all tasks in parallel
+        rule_results = await asyncio.gather(*tasks)
         
         # Calculate overall status (passed/total)
         overall_status = calculate_overall_status(rule_results)
@@ -279,11 +284,11 @@ class BestPracticesModule(BaseModule):
             rules=parsed.get("rules", [])
         )
     
-    def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Execute via base module interface."""
         validated = self.validate_input(payload)
         
-        result = self.evaluate(
+        result = await self.evaluate(
             language=validated.language,
             code=validated.code,
             predefined_rule_ids=validated.predefined_rules,

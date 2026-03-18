@@ -39,7 +39,7 @@ async def get_languages():
     """
     try:
         compiler = CompilerClient()
-        languages = compiler.get_languages_sync()
+        languages = await compiler.get_languages()
         
         if not languages:
             raise HTTPException(
@@ -102,7 +102,7 @@ async def evaluate_code(
         module = EvaluationServiceModule(inference_engine)
         
         # Run evaluation
-        result = module.evaluate_and_fix(
+        result = await module.evaluate_and_fix(
             code=evaluation_request.code,
             language_id=evaluation_request.language_id,
             language_name=evaluation_request.language_name,
@@ -130,7 +130,7 @@ async def check_compiler_health():
     """Check if the compiler service is healthy."""
     try:
         compiler = CompilerClient()
-        languages = compiler.get_languages_sync()
+        languages = await compiler.get_languages()
         
         return {
             "status": "healthy" if languages else "unavailable",

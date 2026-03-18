@@ -122,7 +122,7 @@ async def evaluate_code(
             custom_rules_dict = [r.model_dump() for r in evaluation_request.custom_rules]
         
         # Run evaluation
-        result = module.evaluate(
+        result = await module.evaluate(
             language=evaluation_request.language,
             code=evaluation_request.code,
             predefined_rule_ids=evaluation_request.predefined_rules,

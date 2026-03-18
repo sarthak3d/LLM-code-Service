@@ -56,7 +56,7 @@ class CompilerClient:
             logger.error(f"Failed to get languages: {e}")
             return []
     
-    def submit_code(
+    async def submit_code(
         self,
         source_code: str,
         language_id: int,
@@ -88,10 +88,10 @@ class CompilerClient:
             payload["expected_output"] = expected_output
         
         try:
-            with httpx.Client(timeout=self.timeout) as client:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
                 # Always use wait=false (async mode) and poll for results
                 # This is because some Judge0 deployments have issues with wait=true
-                response = client.post(
+                response = await client.post(
                     f"{self.submissions_url}?base64_encoded=false&wait=false",
                     json=payload
                 )
@@ -100,7 +100,7 @@ class CompilerClient:
                 
                 # Poll for result since we're using async submission
                 if "token" in result:
-                    result = self._poll_result(client, result["token"])
+                    result = await self._poll_result(client, result["token"])
                 
                 return result
                 
@@ -108,17 +108,18 @@ class CompilerClient:
             logger.error(f"Failed to submit code: {e}")
             return {"error": str(e)}
     
-    def _poll_result(
+    async def _poll_result(
         self,
-        client: httpx.Client,
+        client: httpx.AsyncClient,
         token: str,
         max_attempts: int = 30,
         interval: float = 1.0
     ) -> Dict[str, Any]:
         """Poll for submission result."""
+        import asyncio
         for _ in range(max_attempts):
             try:
-                response = client.get(
+                response = await client.get(
                     f"{self.submissions_url}/{token}?base64_encoded=false"
                 )
                 response.raise_for_status()
@@ -129,7 +130,7 @@ class CompilerClient:
                 if status_id >= 3:  # 3+ means processing complete
                     return result
                 
-                time.sleep(interval)
+                await asyncio.sleep(interval)
                 
             except Exception as e:
                 logger.error(f"Failed to poll result: {e}")
@@ -137,11 +138,11 @@ class CompilerClient:
         
         return {"error": "Timeout waiting for result"}
     
-    def get_result(self, token: str) -> Dict[str, Any]:
+    async def get_result(self, token: str) -> Dict[str, Any]:
         """Get result for a submission by token."""
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                response = client.get(
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.get(
                     f"{self.submissions_url}/{token}?base64_encoded=false"
                 )
                 response.raise_for_status()

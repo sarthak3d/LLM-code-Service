@@ -29,7 +29,8 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:13
+          image: postgres:18
+          args: ["-c", "io_method=io_uring"]
           ports:
             - containerPort: 5432
           env:
@@ -221,6 +222,14 @@ spec:
                   key: SECRET_KEY_BASE
           securityContext:
             privileged: true
+            runAsUser: 0
+          volumeMounts:
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+            - name: isolate
+              mountPath: /var/local/lib/isolate
+            - name: box
+              mountPath: /box
           resources:
             requests:
               cpu: "500m"
@@ -228,3 +237,11 @@ spec:
             limits:
               cpu: "2"
               memory: "1Gi"
+      volumes:
+        - name: cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+        - name: isolate
+          emptyDir: {}
+        - name: box
+          emptyDir: {}

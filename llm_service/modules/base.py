@@ -47,7 +47,7 @@ HOW TO ADD A NEW MODULE:
    from .my_module import MyModule
    ```
 
-Done! Your module is now available via the API.
+6. Done! Your module is now available via the API.
 """
 
 import logging
@@ -167,7 +167,7 @@ class BaseModule(ABC):
         """
         return self.input_schema.model_validate(payload)
     
-    def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def execute(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """
         Execute the module with the given payload.
         
@@ -201,7 +201,7 @@ class BaseModule(ABC):
         config = self.get_generation_config()
         
         # Execute inference
-        result: InferenceResult = self.inference_engine.generate_from_prompt(
+        result: InferenceResult = await self.inference_engine.generate_from_prompt(
             system_message=system_prompt,
             user_message=user_prompt,
             config=config

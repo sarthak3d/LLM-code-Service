@@ -15,39 +15,6 @@ A production-ready **LLM inference service** built on [FastAPI](https://fastapi.
 - **Deterministic by default** — all modules use greedy decoding (`temperature=0.0`) for reproducible, consistent results.
 - **Full async pipeline** — built on `AsyncLLMEngine`, enabling parallel rule evaluations and concurrent request handling without blocking the event loop.
 
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────┐
-│                   FastAPI Application                │
-│                                                     │
-│  /api/v1/health          /api/v1/modules            │
-│                                                     │
-│  ┌──────────────────┐  ┌──────────────────────────┐ │
-│  │  best_practices  │  │   evaluation_service     │ │
-│  │                  │  │                          │ │
-│  │  GET  /rules     │  │  GET  /languages         │ │
-│  │  GET  /rules/:id │  │  POST /evaluate          │ │
-│  │  POST /evaluate  │  │  GET  /health            │ │
-│  │  GET  /categories│  │                          │ │
-│  │  GET  /health    │  └──────────┬───────────────┘ │
-│  └────────┬─────────┘             │                 │
-│           │                       │                 │
-│           └─────────┬─────────────┘                 │
-│                     ▼                               │
-│             InferenceEngine (singleton)             │
-│             vLLM AsyncLLMEngine                     │
-└─────────────────────────────────────────────────────┘
-                       │
-                       │ HTTP (compiler_base_url)
-                       ▼
-              ┌─────────────────┐
-              │  Compiler (K8s) │  ← Judge0 on port 32358
-              │  judge0-server  │
-              │  judge0-workers │
-              └─────────────────┘
-```
-
 The **InferenceEngine** is a thread-safe singleton. It wraps the vLLM `AsyncLLMEngine` and exposes `generate()`, `generate_batch()`, and `generate_with_tools()`. All modules receive the same engine instance — there is only one model loaded per process.
 
 The **ModuleRegistry** is a singleton that maps `module_id` strings to `BaseModule` subclasses. Modules self-register at import time.
@@ -219,16 +186,27 @@ Interactive API documentation is available at:
 
 A `Dockerfile` is included for containerized deployment. It is based on the official `vllm/vllm-openai` image, which includes vLLM and its CUDA dependencies.
 
-```bash
-# Build the image
-docker build -t llm-service:latest .
+### Quick Start
 
-# Run with GPU access and environment configuration
-docker run --gpus all \
-  --env-file .env \
-  -p 8000:8000 \
-  llm-service:latest
-```
+1. **Clone and Configure**:
+   ```bash
+   git clone <your-repo-url>
+   cd <repo-directory>
+   cp .env.example .env
+   ```
+
+2. **Build the Image**:
+   ```bash
+   docker build -t llm-service:latest .
+   ```
+
+3. **Run the Container**:
+   ```bash
+   docker run --gpus all \
+     --env-file .env \
+     -p 8000:8000 \
+     llm-service:latest
+   ```
 
 > [!IMPORTANT]
 > The container requires access to NVIDIA GPUs. Ensure the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) is installed on the host.

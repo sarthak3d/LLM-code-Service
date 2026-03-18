@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Optional
 
 from pydantic_settings import BaseSettings
-from pydantic import Field
+from pydantic import Field, field_validator
 
 
 class Settings(BaseSettings):
@@ -63,6 +63,14 @@ class Settings(BaseSettings):
         default=False,
         description="Disable CUDA graphs (useful for debugging or compatibility)"
     )
+
+    @field_validator("quantization", mode="before")
+    @classmethod
+    def _empty_quantization_to_none(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
     enable_prefix_caching: bool = Field(
         default=True,
         description="Enable prefix caching for faster repeated prompts (recommended)"

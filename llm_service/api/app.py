@@ -79,8 +79,7 @@ async def lifespan(app: FastAPI):
     logger.info("LLM Service Starting Up")
     logger.info("=" * 60)
     logger.info(f"Model: {settings.model_id}")
-    logger.info(f"Device Map: {settings.device_map}")
-    logger.info(f"Torch Dtype: {settings.torch_dtype}")
+    logger.info(f"Torch Dtype: {settings.vllm_dtype}")
     
     start_time = time.perf_counter()
     
